@@ -459,10 +459,10 @@ function wiktHeadingMatches(title, wikiNameLower, labelLower) {
 //        (1.1) example sentence               [1] example sentence
 //
 // `senses` / `examples` are the field labels (lowercase, without ":"),
-// `senseRE` captures [id, text] from a numbered line, and `subLabels`
-// allows "intransitiv:"-style sub-labels inside the senses field (de)
-// as long as the next line is another numbered sense. In pl every
-// non-numbered line inside "znaczenia" is a part-of-speech line.
+// and `senseRE` captures [id, text] from a numbered line. With `posLines`
+// (pl) every non-numbered line inside the senses field is a part of speech;
+// without it (de) the part of speech is the level-3 heading, and the senses
+// field may contain sub-labels such as "intransitiv:".
 // `forms` is the field inflected-form pages ("ging", "Hunde") use instead
 // of `senses`; each of its lines is a definition, without a number.
 var WIKT_FIELD_EDITIONS = {
@@ -470,127 +470,111 @@ var WIKT_FIELD_EDITIONS = {
     senses: "znaczenia",
     examples: "przykłady",
     senseRE: /^\((\d+\.\d+)\)\s*(.*)$/,
-    posLines: true,
-    subLabels: false
+    posLines: true
   },
   de: {
     senses: "bedeutungen",
     examples: "beispiele",
     forms: "grammatische merkmale",
     senseRE: /^\[(\d+[a-z]?)\]\s*(.*)$/,
-    posLines: false,
-    subLabels: true
+    posLines: false
   }
 }
 
 var WIKT_FIELD_LABEL_RE = /^([^\s\[\(\d][^:\[\]\(\)]{0,40}):\s*$/
 
-// Parse one section body into meanings: [{ partOfSpeech, definitions }].
-// `defaultPos` is used for senses that appear before any POS line (de:
-// the level-3 heading carries the POS).
-function wiktFieldSenses(body, cfg, defaultPos) {
-  var lines = String(body || "").replace(/\r\n/g, "\n").split("\n")
-  var field = ""
-  var groups = []
-  var current = null
-  var byId = {}
-  var examples = {}
-
-  for (var i = 0; i < lines.length; i++) {
-    var line = lines[i].replace(/\s+$/, "").trim()
-    if (!line) continue
-    var label = WIKT_FIELD_LABEL_RE.exec(line)
-    if (label) {
-      var name = label[1].toLowerCase().trim()
-      if (cfg.subLabels && field === cfg.senses) {
-        // A grammatical sub-label ("intransitiv:", "Hilfsverb sein:")
-        // stays inside the senses field when the next non-empty line
-        // starts a sense we haven't seen yet. Other fields
-        // ("Oberbegriffe:", "Abkürzungen:") only refer back to existing
-        // sense numbers, so they end the field.
-        var j = i + 1
-        while (j < lines.length && !lines[j].trim()) j++
-        var next = j < lines.length ? cfg.senseRE.exec(lines[j].trim()) : null
-        if (next && !byId[next[1]]) continue
-      }
-      field = name
-      continue
-    }
-
-    if (field === cfg.senses) {
-      var m = cfg.senseRE.exec(line)
-      if (m) {
-        var text = String(m[2] || "").trim()
-        // A repeated sense id means we've run into another numbered list.
-        if (!text || byId[m[1]]) continue
-        if (!current) {
-          current = { partOfSpeech: defaultPos || "", definitions: [] }
-          groups.push(current)
-        }
-        var def = { definition: text, example: "", synonyms: [], antonyms: [] }
-        current.definitions.push(def)
-        byId[m[1]] = def
-      } else if (cfg.posLines) {
-        current = { partOfSpeech: line, definitions: [] }
-        groups.push(current)
-      }
-    } else if (field === cfg.examples) {
-      var ex = cfg.senseRE.exec(line)
-      if (ex && !examples[ex[1]]) {
-        var exText = String(ex[2] || "").trim()
-        if (exText) examples[ex[1]] = exText
-      }
-    } else if (cfg.forms && field === cfg.forms) {
-      if (!current) {
-        current = { partOfSpeech: defaultPos || "", definitions: [] }
-        groups.push(current)
-      }
-      current.definitions.push({ definition: line, example: "", synonyms: [], antonyms: [] })
-    }
-  }
-
-  for (var id in byId) {
-    if (examples[id]) byId[id].example = examples[id]
-  }
-
-  var out = []
-  for (var g = 0; g < groups.length; g++) {
-    if (groups[g].definitions.length) {
-      out.push({
-        partOfSpeech: groups[g].partOfSpeech,
-        definitions: groups[g].definitions,
-        synonyms: [],
-        antonyms: []
-      })
-    }
-  }
-  return out
+// "[1] text" -> { id: "1", text: "text" }; null for any other line.
+function wiktNumberedLine(line, cfg) {
+  var m = cfg.senseRE.exec(line || "")
+  return m ? { id: m[1], text: m[2].trim() } : null
 }
 
-// Walk every matching language section (de.wikt may have several, e.g.
-// "Bank (Deutsch)" for bench and for bank) and their subsections. Level-3
-// headings carry the POS on de.wikt; pl.wikt keeps it in the body.
+// A label inside the senses field is a grammatical sub-label
+// ("intransitiv:", "Hilfsverb sein:") when the next line starts a sense we
+// haven't seen yet. Real fields ("Oberbegriffe:", "Abkürzungen:") refer back
+// to existing sense numbers instead.
+function wiktIsSubLabel(field, nextLine, cfg) {
+  if (cfg.posLines || !field || field.name !== cfg.senses) return false
+  var next = wiktNumberedLine(nextLine, cfg)
+  if (!next) return false
+  return !field.lines
+    .map(line => wiktNumberedLine(line, cfg))
+    .some(sense => sense && sense.id === next.id)
+}
+
+// Split a section body into its labelled fields: [{ name, lines }].
+function wiktSplitFields(body, cfg) {
+  var fields = []
+  String(body || "").split("\n").map(line => line.trim()).filter(Boolean)
+    .forEach((line, i, lines) => {
+      var label = WIKT_FIELD_LABEL_RE.exec(line)
+      var field = fields[fields.length - 1]
+      if (!label) {
+        if (field) field.lines.push(line)
+      } else if (!wiktIsSubLabel(field, lines[i + 1], cfg)) {
+        fields.push({ name: label[1].trim().toLowerCase(), lines: [] })
+      }
+    })
+  return fields
+}
+
+// Parse one section body into meanings. `defaultPos` is used for senses that
+// appear before any part-of-speech line.
+function wiktFieldSenses(body, cfg, defaultPos) {
+  var fields = wiktSplitFields(body, cfg)
+  var linesOf = name => fields
+    .filter(field => field.name === name)
+    .reduce((all, field) => all.concat(field.lines), [])
+
+  var examples = linesOf(cfg.examples)
+    .map(line => wiktNumberedLine(line, cfg))
+    .filter(example => example && example.text)
+  var exampleFor = id => (examples.find(example => example.id === id) || { text: "" }).text
+
+  var newMeaning = pos => ({ partOfSpeech: pos, definitions: [], synonyms: [], antonyms: [] })
+  var meanings = [newMeaning(defaultPos || "")]
+  var addDefinition = (text, example) => meanings[meanings.length - 1].definitions
+    .push({ definition: text, example: example, synonyms: [], antonyms: [] })
+
+  var seen = {}
+  linesOf(cfg.senses).forEach(line => {
+    var sense = wiktNumberedLine(line, cfg)
+    if (!sense) {
+      if (cfg.posLines) meanings.push(newMeaning(line))
+    } else if (sense.text && !seen[sense.id]) {
+      seen[sense.id] = true
+      addDefinition(sense.text, exampleFor(sense.id))
+    }
+  })
+  if (cfg.forms) linesOf(cfg.forms).forEach(line => addDefinition(line, ""))
+
+  return meanings.filter(meaning => meaning.definitions.length)
+}
+
+// Flatten a section and its subsections into [{ level, pos, body }], in page
+// order. `pos` is the nearest heading at level 3 or below.
+function wiktFlattenSection(node, parentPos) {
+  var pos = node.level >= 3 ? node.title.trim() : parentPos
+  return node.children.reduce(
+    (all, child) => all.concat(wiktFlattenSection(child, pos)),
+    [{ level: node.level, pos: pos, body: node.body }])
+}
+
+// Parse every matching language section (de.wikt may have several, e.g.
+// "Bank (Deutsch)" for bench and for bank). Null when no senses are found.
 function wiktParseFieldEdition(headword, sections, langCode) {
   var cfg = WIKT_FIELD_EDITIONS[langCode]
   if (!cfg) return null
-  var meanings = []
-  var phonetic = ""
 
-  function visit(node, pos) {
-    if (!phonetic) phonetic = wiktExtractIpa(node.body)
-    var nodePos = node.level >= 3 ? node.title.trim() : pos
-    if (node.level <= 3) {
-      var found = wiktFieldSenses(node.body, cfg, nodePos)
-      for (var i = 0; i < found.length; i++) meanings.push(found[i])
-    }
-    for (var c = 0; c < node.children.length; c++) visit(node.children[c], nodePos)
-  }
-  for (var s = 0; s < sections.length; s++) visit(sections[s], "")
-
+  var blocks = sections.reduce((all, section) => all.concat(wiktFlattenSection(section, "")), [])
+  var meanings = blocks
+    .filter(block => block.level <= 3)
+    .reduce((all, block) => all.concat(wiktFieldSenses(block.body, cfg, block.pos)), [])
   if (!meanings.length) return null
+
   return {
     word: String(headword || "").trim(),
-    phonetic: phonetic,
+    phonetic: blocks.map(block => wiktExtractIpa(block.body)).find(Boolean) || "",
     audioUrl: "",
     source: "wiktionary",
     language: langCode,
@@ -609,30 +593,18 @@ function parseWiktionaryWikitext(headword, rawText, langCode) {
   // — so we match against LANG_BY_VALUE's `wikiName` rather than the
   // English label. If that misses (e.g. wiktionary changed their naming
   // convention) we fall back to the first level-2 section.
-  var target = String(langCode || defaultLanguage()).toLowerCase()
-  var targetName = langWikiName(target).toLowerCase()
-  var labelLower = langLabel(target).toLowerCase()
   //
   // Some editions put the headword in the heading and the language in
   // parentheses — "kot (język polski)" on pl.wikt, "Hund (Deutsch)" on
   // de.wikt — so a "(<name>)" suffix counts as a match too.
-  var lang = null
-  var langSections = []
-  for (var i = 0; i < top.length; i++) {
-    var t = top[i]
-    if (t.level !== 2) continue
-    if (wiktHeadingMatches(t.title, targetName, labelLower)) {
-      if (!lang) lang = t
-      langSections.push(t)
-    }
-  }
-  if (!lang) {
-    for (var i = 0; i < top.length; i++) {
-      if (top[i].level === 2) { lang = top[i]; break }
-    }
-    if (lang) langSections.push(lang)
-  }
-  if (!lang) return null
+  var target = String(langCode || defaultLanguage()).toLowerCase()
+  var targetName = langWikiName(target).toLowerCase()
+  var labelLower = langLabel(target).toLowerCase()
+  var levelTwo = top.filter(section => section.level === 2)
+  var langSections = levelTwo.filter(section => wiktHeadingMatches(section.title, targetName, labelLower))
+  if (!langSections.length) langSections = levelTwo.slice(0, 1)
+  if (!langSections.length) return null
+  var lang = langSections[0]
 
   // Editions with labelled-field layouts (pl, de) get a dedicated parser.
   // If it finds nothing, fall through to the generic parser below.
