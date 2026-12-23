@@ -1351,6 +1351,24 @@ group("parseWiktionaryWikitext — de.wiktionary", function () {
   test("phonetic from IPA", function () { eq(e.phonetic, "[ˈɡeːən]"); });
 });
 
+group("parseWiktionaryWikitext — de.wiktionary lettered senses", function () {
+  test("'[1]' synonyms after '[1a]'/'[1b]' are not definitions", function () {
+    var e = M.parseWiktionaryWikitext("x", [
+      "== x (Deutsch) ==",
+      "=== Verb ===",
+      "Bedeutungen:",
+      "[1a] erste Bedeutung",
+      "[1b] zweite Bedeutung",
+      "transitiv:",
+      "[2] dritte Bedeutung",
+      "Synonyme:",
+      "[1] ein Synonym"
+    ].join("\n"), "de");
+    eq(JSON.stringify(e.meanings[0].definitions.map(function (d) { return d.definition; })),
+      JSON.stringify(["erste Bedeutung", "zweite Bedeutung", "dritte Bedeutung"]));
+  });
+});
+
 group("parseWiktionaryWikitext — de.wiktionary inflected forms", function () {
   var e = M.parseWiktionaryWikitext("ging", [
     "== ging (Deutsch) ==",

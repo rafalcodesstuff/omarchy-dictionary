@@ -490,16 +490,16 @@ function wiktNumberedLine(line, cfg) {
 }
 
 // A label inside the senses field is a grammatical sub-label
-// ("intransitiv:", "Hilfsverb sein:") when the next line starts a sense we
-// haven't seen yet. Real fields ("Oberbegriffe:", "Abkürzungen:") refer back
-// to existing sense numbers instead.
+// ("intransitiv:", "Hilfsverb sein:") when the sense numbers keep going up
+// after it. Real fields ("Synonyme:", "Abkürzungen:") refer back to earlier
+// senses instead, so "[1]" after "[1b]" ends the senses field.
 function wiktIsSubLabel(field, nextLine, cfg) {
   if (cfg.posLines || !field || field.name !== cfg.senses) return false
   var next = wiktNumberedLine(nextLine, cfg)
   if (!next) return false
-  return !field.lines
+  return field.lines
     .map(line => wiktNumberedLine(line, cfg))
-    .some(sense => sense && sense.id === next.id)
+    .every(sense => !sense || parseInt(next.id, 10) > parseInt(sense.id, 10))
 }
 
 // Split a section body into its labelled fields: [{ name, lines }].
