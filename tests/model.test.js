@@ -35,6 +35,7 @@ var PUBLIC_SYMBOLS = [
   "apiBase","lookupArgs","parseResponse","normalizeEntry","normalizeMeaning","normalizeDefinition","stringList",
   "parseSections","stripInlineHeaders","WIKT_POS_KEYS","WIKT_SKIP_DROP",
   "wiktCanonicalPos","wiktExtractIpa","wiktIsInflectionLine","wiktExtractDefs",
+  "wiktHeadingMatches","WIKT_FIELD_EDITIONS","wiktFieldSenses","wiktParseFieldEdition",
   "parseWiktionaryWikitext","summaryLabel","sourceLabel","levenshtein","fuzzyMatch","setWordlist",
   "setDataDir","websterKey","websterBucket","websterCanonicalPos","parseWebsterJson",
   "ADAPTER_WEBSTER","ADAPTER_WIKTIONARY","ADAPTERS","adaptersFor",
@@ -1212,6 +1213,152 @@ group("clipboard formatting — formatSingleDefinition", function () {
   test("handles empty definition", function () {
     var text = M.formatSingleDefinition("run", "verb", "", "");
     assert.strictEqual(text, "run");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Labelled-field editions — pl.wiktionary / de.wiktionary
+// ═══════════════════════════════════════════════════════════════════════════
+var PL_KOT = [
+  "== kot (język polski) ==",
+  "",
+  "wymowa:",
+  "",
+  "IPA: [kɔt], AS: [kot]",
+  "znaczenia:",
+  "",
+  "rzeczownik, rodzaj męskozwierzęcy",
+  "",
+  "(1.1) zool. zwierzę domowe",
+  "(1.2) łow. samiec zająca i rysia",
+  "rzeczownik, rodzaj męskoosobowy",
+  "",
+  "(2.1) slang. rekrut, nowy uczeń",
+  "odmiana:",
+  "",
+  "(1.1-4) ",
+  "przykłady:",
+  "",
+  "(1.1) Kot goni za myszą.",
+  "(2.1) Bycie kotem.",
+  "synonimy:",
+  "",
+  "(1.1) kot domowy",
+  "== kot (język czeski) ==",
+  "znaczenia:",
+  "rzeczownik",
+  "(1.1) czeski kot"
+].join("\n");
+
+var DE_GEHEN = [
+  "== gehen (Deutsch) ==",
+  "",
+  "=== Verb, unregelmäßig, intransitiv ===",
+  "",
+  "Aussprache:",
+  "IPA: [ˈɡeːən]",
+  "Bedeutungen:",
+  "Hilfsverb sein:",
+  "[1] sich schreitend fortbewegen",
+  "[2] einen Ort verlassen",
+  "transitiv:",
+  "[3] eine Strecke zurücklegen",
+  "Herkunft:",
+  "mittelhochdeutsch gān",
+  "Synonyme:",
+  "[2] weggehen",
+  "Beispiele:",
+  "[1] Ich gehe nach Hause.",
+  "[1] Ein zweites Beispiel.",
+  "",
+  "==== Übersetzungen ====",
+  "[1] englisch: go",
+  "",
+  "=== Substantiv, m, Nachname ===",
+  "Bedeutungen:",
+  "[1] deutschsprachiger Nachname",
+  "Abkürzungen:",
+  "[1] G.",
+  "Beispiele:",
+  "[1] Herr Gehen ist da."
+].join("\n");
+
+group("wiktHeadingMatches", function () {
+  test("exact native name", function () { eq(M.wiktHeadingMatches("English", "english", "english"), true); });
+  test("'(name)' suffix", function () { eq(M.wiktHeadingMatches("kot (język polski)", "język polski", "polish"), true); });
+  test("other language suffix rejected", function () { eq(M.wiktHeadingMatches("kot (język czeski)", "język polski", "polish"), false); });
+  test("bare '(name)' is not a suffix match", function () { eq(M.wiktHeadingMatches("(deutsch)", "deutsch", "german"), false); });
+});
+
+group("parseWiktionaryWikitext — pl.wiktionary", function () {
+  var e = M.parseWiktionaryWikitext("kot", PL_KOT, "pl");
+  test("returns an entry", function () { assert(e, "entry is null"); eq(e.language, "pl"); });
+  test("POS lines become partOfSpeech groups", function () {
+    eq(e.meanings.length, 2);
+    eq(e.meanings[0].partOfSpeech, "rzeczownik, rodzaj męskozwierzęcy");
+    eq(e.meanings[1].partOfSpeech, "rzeczownik, rodzaj męskoosobowy");
+  });
+  test("sense numbers stripped", function () {
+    eq(e.meanings[0].definitions[0].definition, "zool. zwierzę domowe");
+    eq(e.meanings[0].definitions.length, 2);
+  });
+  test("examples attached by sense id", function () {
+    eq(e.meanings[0].definitions[0].example, "Kot goni za myszą.");
+    eq(e.meanings[0].definitions[1].example, "");
+    eq(e.meanings[1].definitions[0].example, "Bycie kotem.");
+  });
+  test("phonetic from IPA", function () { eq(e.phonetic, "[kɔt]"); });
+  test("other-language sections ignored", function () {
+    var all = JSON.stringify(e.meanings);
+    assert(all.indexOf("czeski kot") < 0, "picked up Czech section");
+    assert(all.indexOf("kot domowy") < 0, "picked up synonyms field");
+  });
+  test("parseResponse end-to-end", function () {
+    var raw = JSON.stringify({ query: { pages: { "567": { pageid: 567, title: "kot", extract: PL_KOT } } } });
+    var r = M.parseResponse(raw, "pl");
+    eq(r.ok, true);
+    eq(r.entry.meanings[0].definitions[0].definition, "zool. zwierzę domowe");
+  });
+});
+
+group("parseWiktionaryWikitext — de.wiktionary", function () {
+  var e = M.parseWiktionaryWikitext("gehen", DE_GEHEN, "de");
+  test("returns an entry", function () { assert(e, "entry is null"); eq(e.language, "de"); });
+  test("level-3 heading is the partOfSpeech", function () {
+    eq(e.meanings.length, 2);
+    eq(e.meanings[0].partOfSpeech, "Verb, unregelmäßig, intransitiv");
+    eq(e.meanings[1].partOfSpeech, "Substantiv, m, Nachname");
+  });
+  test("sub-labels before new sense ids keep the senses field open", function () {
+    var d = e.meanings[0].definitions.map(function (x) { return x.definition; });
+    eq(JSON.stringify(d), JSON.stringify(["sich schreitend fortbewegen", "einen Ort verlassen", "eine Strecke zurücklegen"]));
+  });
+  test("fields that reuse sense ids close the senses field", function () {
+    eq(e.meanings[1].definitions.length, 1);
+    eq(e.meanings[1].definitions[0].definition, "deutschsprachiger Nachname");
+  });
+  test("first example per sense attached", function () {
+    eq(e.meanings[0].definitions[0].example, "Ich gehe nach Hause.");
+    eq(e.meanings[0].definitions[1].example, "");
+  });
+  test("no metadata lines leak into definitions", function () {
+    var all = JSON.stringify(e.meanings);
+    ["Aussprache", "Herkunft", "weggehen", "englisch: go", "G."].forEach(function (s) {
+      assert(all.indexOf(s) < 0, "leaked: " + s);
+    });
+  });
+  test("phonetic from IPA", function () { eq(e.phonetic, "[ˈɡeːən]"); });
+});
+
+group("parseWiktionaryWikitext — field editions fall back", function () {
+  test("pl page without 'znaczenia' uses generic parser", function () {
+    var e = M.parseWiktionaryWikitext("x", "== x (język polski) ==\n=== rzeczownik ===\nA plain definition line.\nAnother plain definition.", "pl");
+    assert(e, "entry is null");
+    eq(e.meanings[0].definitions[0].definition, "A plain definition line.");
+  });
+  test("other languages unaffected by field parser", function () {
+    eq(M.WIKT_FIELD_EDITIONS.fr, undefined);
+    eq(M.WIKT_FIELD_EDITIONS.en, undefined);
   });
 });
 
