@@ -463,6 +463,8 @@ function wiktHeadingMatches(title, wikiNameLower, labelLower) {
 // allows "intransitiv:"-style sub-labels inside the senses field (de)
 // as long as the next line is another numbered sense. In pl every
 // non-numbered line inside "znaczenia" is a part-of-speech line.
+// `forms` is the field inflected-form pages ("ging", "Hunde") use instead
+// of `senses`; each of its lines is a definition, without a number.
 var WIKT_FIELD_EDITIONS = {
   pl: {
     senses: "znaczenia",
@@ -474,6 +476,7 @@ var WIKT_FIELD_EDITIONS = {
   de: {
     senses: "bedeutungen",
     examples: "beispiele",
+    forms: "grammatische merkmale",
     senseRE: /^\[(\d+[a-z]?)\]\s*(.*)$/,
     posLines: false,
     subLabels: true
@@ -537,6 +540,12 @@ function wiktFieldSenses(body, cfg, defaultPos) {
         var exText = String(ex[2] || "").trim()
         if (exText) examples[ex[1]] = exText
       }
+    } else if (cfg.forms && field === cfg.forms) {
+      if (!current) {
+        current = { partOfSpeech: defaultPos || "", definitions: [] }
+        groups.push(current)
+      }
+      current.definitions.push({ definition: line, example: "", synonyms: [], antonyms: [] })
     }
   }
 

@@ -1350,6 +1350,32 @@ group("parseWiktionaryWikitext — de.wiktionary", function () {
   test("phonetic from IPA", function () { eq(e.phonetic, "[ˈɡeːən]"); });
 });
 
+group("parseWiktionaryWikitext — de.wiktionary inflected forms", function () {
+  var e = M.parseWiktionaryWikitext("ging", [
+    "== ging (Deutsch) ==",
+    "",
+    "=== Konjugierte Form ===",
+    "Worttrennung:",
+    "ging",
+    "Aussprache:",
+    "IPA: [ɡɪŋ]",
+    "Hörbeispiele:  ging (Info)",
+    "Reime: -ɪŋ",
+    "Grammatische Merkmale:",
+    "1. Person Singular Indikativ Präteritum Aktiv des Verbs gehen",
+    "3. Person Singular Indikativ Präteritum Aktiv des Verbs gehen"
+  ].join("\n"), "de");
+  test("only the grammatical description is listed", function () {
+    eq(e.meanings.length, 1);
+    eq(e.meanings[0].partOfSpeech, "Konjugierte Form");
+    eq(JSON.stringify(e.meanings[0].definitions.map(function (d) { return d.definition; })), JSON.stringify([
+      "1. Person Singular Indikativ Präteritum Aktiv des Verbs gehen",
+      "3. Person Singular Indikativ Präteritum Aktiv des Verbs gehen"
+    ]));
+  });
+  test("phonetic from IPA", function () { eq(e.phonetic, "[ɡɪŋ]"); });
+});
+
 group("parseWiktionaryWikitext — field editions fall back", function () {
   test("pl page without 'znaczenia' uses generic parser", function () {
     var e = M.parseWiktionaryWikitext("x", "== x (język polski) ==\n=== rzeczownik ===\nA plain definition line.\nAnother plain definition.", "pl");
